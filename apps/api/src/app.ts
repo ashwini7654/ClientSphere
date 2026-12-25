@@ -2,6 +2,8 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env';
+import { integrationsRouter } from './integrations/router';
+import { mcpRouter } from './mcp/router';
 import { errorHandler } from './middleware/errorHandler';
 import { requestContext } from './middleware/requestContext';
 import { activitiesRouter, tasksRouter } from './routes/activitiesTasks';
@@ -36,6 +38,8 @@ export function createApp() {
   app.use('/api/v1/automations', automationsRouter);
   app.use('/api/v1/audit-logs', auditLogsRouter);
   app.use('/api/v1/ai', aiRouter);
+  app.use('/api/v1/integrations', integrationsRouter);
+  app.use('/api/v1/mcp', mcpRouter);
 
   app.use(errorHandler);
   return app;

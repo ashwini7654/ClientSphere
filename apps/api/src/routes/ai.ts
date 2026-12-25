@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  getWorkflowCheckpoint,
+  resumeLeadQualificationWorkflow,
+  startLeadQualificationWorkflow,
+} from '../agents/leadWorkflow';
+import {
   checkAiRateLimit,
   detectPromptInjection,
   redactSensitiveData,
@@ -183,3 +188,47 @@ aiRouter.post(
     }
   },
 );
+
+const startWorkflowSchema = z.object({
+  leadId: z.string().min(1),
+});
+
+aiRouter.post('/workflows/lead-qualification', (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const body = startWorkflowSchema.parse(req.body);
+    const state = startLeadQualificationWorkflow(auth, body.leadId);
+    sendOk(req, res, state, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+aiRouter.get('/workflows/:runId', (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const state = getWorkflowCheckpoint(auth, req.params.runId);
+    if (!state) {
+      throw new AppError(404, 'NOT_FOUND', 'Workflow run not found.');
+    }
+    sendOk(req, res, state);
+  } catch (err) {
+    next(err);
+  }
+});
+
+aiRouter.post('/workflows/:runId/resume', (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const body = decideApprovalSchema.parse(req.body);
+    const state = resumeLeadQualificationWorkflow(
+      auth,
+      req.params.runId,
+      body.decision,
+      req.correlationId,
+    );
+    sendOk(req, res, state);
+  } catch (err) {
+    next(err);
+  }
+});

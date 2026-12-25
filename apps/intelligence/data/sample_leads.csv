@@ -1,0 +1,6 @@
+name,email,phone,company,title,source,company_size,engagement_events,has_budget_confirmed
+Elena Rostova,elena.rostova@northstarlogistics.io,+1 (312) 555-0148,Northstar Logistics Inc.,VP of Supply Chain,Inbound Webinar,1240,5,true
+Marcus Vance,mvance@apexbiotech.com,+1-617-555-0192,Apex BioTech LLC,Director of IT Operations,Partner Referral,820,4,true
+Elena R.,elena.rostova@northstarlogistics.io,+1 312 555 0148,Northstar Logistics,VP Supply Chain,Inbound Webinar,1240,5,true
+Invalid Lead,not-an-email,555,Unknown Corp,Analyst,Outbound,20,0,false
+Priya Nair,priya@luminacloud.dev,+1 (512) 555-0134,Lumina Cloud,Head of Revenue Operations,Organic Search,280,3,false

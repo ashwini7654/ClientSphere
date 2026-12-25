@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { dispatchAutomationEvent } from '../automation/engine';
 import { store } from '../db/store';
 import { authenticate, requireRoles } from '../middleware/auth';
 import { AppError, parsePagination, sendOk, sendPaginated } from '../utils/http';
@@ -98,6 +99,32 @@ automationsRouter.patch('/:id/toggle', requireRoles('sales_manager', 'crm_admin'
     }
     rule.isActive = !rule.isActive;
     sendOk(req, res, rule);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const triggerSchema = z.object({
+  trigger: z.enum(['lead.created', 'opportunity.stage_changed', 'task.overdue', 'import.completed']),
+  entityId: z.string().min(1),
+  payload: z.record(z.unknown()).default({}),
+  idempotencyKey: z.string().min(2),
+  depth: z.number().int().min(0).default(0),
+});
+
+automationsRouter.post('/trigger', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const body = triggerSchema.parse(req.body);
+    const runs = await dispatchAutomationEvent({
+      organizationId: auth.organizationId,
+      trigger: body.trigger,
+      entityId: body.entityId,
+      payload: body.payload,
+      idempotencyKey: body.idempotencyKey,
+      depth: body.depth,
+    });
+    sendOk(req, res, { runs });
   } catch (err) {
     next(err);
   }
