@@ -1,0 +1,10 @@
+[project]
+name = "clientsphere-intelligence"
+version = "1.0.0"
+description = "ClientSphere lead processing, sales intelligence, and grounded retrieval service"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.10.0",
+]
