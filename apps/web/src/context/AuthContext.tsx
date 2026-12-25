@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { TOKEN_STORAGE_KEY, crmApi } from '@/lib/api-client';
 import type { UserRole, UserSession } from '@/types/crm';
 
 export const USER_ROLES: UserRole[] = [
@@ -31,8 +32,13 @@ const STORAGE_KEY = 'clientsphere_session';
 interface AuthContextValue {
   user: UserSession | null;
   isHydrated: boolean;
-  login: (email: string) => Promise<void>;
-  signup: (data: { name: string; email: string; role: UserRole }) => Promise<void>;
+  login: (email: string, password?: string) => Promise<void>;
+  signup: (data: {
+    name: string;
+    email: string;
+    role: UserRole;
+    password?: string;
+  }) => Promise<void>;
   logout: () => void;
   switchRole: (role: UserRole) => void;
   switchWorkspace: (workspace: string) => void;
@@ -70,14 +76,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } else {
         localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
       }
     } catch {
       // ignore storage errors
     }
   };
 
-  const login = async (email: string) => {
-    await new Promise((r) => setTimeout(r, 250));
+  const login = async (email: string, password = '') => {
+    const tokens = await crmApi.auth.login(email, password);
+    if (tokens) {
+      try {
+        localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tokens));
+      } catch {
+        // ignore storage errors
+      }
+    }
+
     const displayName = email
       .split('@')[0]
       .replace(/[._-]/g, ' ')
@@ -93,8 +108,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const signup = async (data: { name: string; email: string; role: UserRole }) => {
-    await new Promise((r) => setTimeout(r, 250));
+  const signup = async (data: {
+    name: string;
+    email: string;
+    role: UserRole;
+    password?: string;
+  }) => {
+    const tokens = await crmApi.auth.signup({
+      name: data.name,
+      email: data.email,
+      password: data.password ?? '',
+      role: data.role,
+    });
+    if (tokens) {
+      try {
+        localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tokens));
+      } catch {
+        // ignore storage errors
+      }
+    }
+
     persist({
       id: `usr-${Date.now()}`,
       name: data.name,
@@ -106,6 +139,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    try {
+      const raw = localStorage.getItem(TOKEN_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { refreshToken?: string };
+        if (parsed.refreshToken) {
+          void crmApi.auth.logout(parsed.refreshToken);
+        }
+      }
+    } catch {
+      // ignore
+    }
     persist(null);
   };
 

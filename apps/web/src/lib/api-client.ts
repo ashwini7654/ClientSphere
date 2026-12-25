@@ -18,27 +18,124 @@ import type {
 } from '@/types/crm';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
-const INTELLIGENCE_BASE =
-  process.env.NEXT_PUBLIC_INTELLIGENCE_URL || 'http://localhost:8000/api/v1';
+
+export const TOKEN_STORAGE_KEY = 'clientsphere_tokens';
 
 export function isAiEnabled(): boolean {
   return process.env.NEXT_PUBLIC_AI_ENABLED !== 'false';
+}
+
+function getAccessToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!raw) return null;
+    return (JSON.parse(raw) as { accessToken?: string }).accessToken ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function mapUiRoleToApiRole(
+  role: UserRole,
+): 'sales_rep' | 'sales_manager' | 'marketing' | 'support' | 'crm_admin' {
+  switch (role) {
+    case 'Sales Representative':
+      return 'sales_rep';
+    case 'Sales Manager':
+      return 'sales_manager';
+    case 'Marketing User':
+      return 'marketing';
+    case 'Support User':
+      return 'support';
+    case 'CRM Administrator':
+      return 'crm_admin';
+  }
 }
 
 async function fetchWithFallback<T>(url: string, fallback: T): Promise<T> {
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 1500);
-    const res = await fetch(url, { signal: controller.signal });
+    const token = getAccessToken();
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
     clearTimeout(timeoutId);
     if (!res.ok) return fallback;
-    return (await res.json()) as T;
+    const json = (await res.json()) as { data?: T } | T;
+    if (json && typeof json === 'object' && 'data' in json && json.data !== undefined) {
+      return json.data;
+    }
+    return json as T;
   } catch {
     return fallback;
   }
 }
 
 export const crmApi = {
+  auth: {
+    async login(
+      email: string,
+      password: string,
+    ): Promise<{ accessToken: string; refreshToken: string } | null> {
+      try {
+        const res = await fetch(`${API_BASE}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as {
+          data?: { accessToken: string; refreshToken: string };
+        };
+        return json.data ?? null;
+      } catch {
+        return null;
+      }
+    },
+
+    async signup(payload: {
+      name: string;
+      email: string;
+      password: string;
+      role: UserRole;
+    }): Promise<{ accessToken: string; refreshToken: string } | null> {
+      try {
+        const res = await fetch(`${API_BASE}/auth/signup`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: payload.name,
+            email: payload.email,
+            password: payload.password,
+            role: mapUiRoleToApiRole(payload.role),
+          }),
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as {
+          data?: { accessToken: string; refreshToken: string };
+        };
+        return json.data ?? null;
+      } catch {
+        return null;
+      }
+    },
+
+    async logout(refreshToken: string): Promise<void> {
+      try {
+        await fetch(`${API_BASE}/auth/logout`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+      } catch {
+        // offline logout fallback
+      }
+    },
+  },
+
   getDashboardMetrics: (): Promise<DashboardMetrics> =>
     fetchWithFallback(`${API_BASE}/dashboard/metrics`, DASHBOARD_METRICS),
 
@@ -59,7 +156,7 @@ export const crmApi = {
 
   async queryCopilot(
     prompt: string,
-    role: UserRole,
+    _role: UserRole,
     signal?: AbortSignal,
   ): Promise<{ answer: string; citations: CopilotCitation[]; provider: string }> {
     if (!isAiEnabled()) {
@@ -67,10 +164,14 @@ export const crmApi = {
     }
 
     try {
-      const res = await fetch(`${INTELLIGENCE_BASE}/copilot/query`, {
+      const token = getAccessToken();
+      const res = await fetch(`${API_BASE}/ai/query`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, role }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ prompt }),
         signal,
       });
 
@@ -78,27 +179,19 @@ export const crmApi = {
         return buildDeterministicCopilotResponse(prompt);
       }
 
-      const data = (await res.json()) as {
-        answer: string;
-        citations: Array<{
-          record_type: 'opportunity' | 'lead' | 'contact' | 'company';
-          record_id: string;
-          title: string;
-          href: string;
-        }>;
-        provider: string;
+      const json = (await res.json()) as {
+        data?: {
+          answer: string;
+          citations: CopilotCitation[];
+          provider: string;
+        };
       };
 
-      return {
-        answer: data.answer,
-        provider: data.provider,
-        citations: data.citations.map((c) => ({
-          recordType: c.record_type,
-          recordId: c.record_id,
-          title: c.title,
-          href: c.href,
-        })),
-      };
+      if (!json.data) {
+        return buildDeterministicCopilotResponse(prompt);
+      }
+
+      return json.data;
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         throw err;

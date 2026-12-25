@@ -57,7 +57,12 @@ export default function SignupPage() {
   const onSubmit = async (values: SignupFormValues) => {
     setServerError(null);
     try {
-      await signup({ name: values.name, email: values.email, role: values.role });
+      await signup({
+        name: values.name,
+        email: values.email,
+        role: values.role,
+        password: values.password,
+      });
       router.push('/dashboard');
     } catch {
       setServerError('Unable to create account right now. Please try again.');

@@ -46,7 +46,7 @@ export default function LoginPage() {
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
     try {
-      await login(values.email);
+      await login(values.email, values.password);
       router.push('/dashboard');
     } catch {
       setServerError('Unable to sign in. Please verify your credentials and try again.');

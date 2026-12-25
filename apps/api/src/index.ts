@@ -1,17 +1,25 @@
 import { createApp } from './app';
 import { env } from './config/env';
+import { closePgPool } from './db/pool';
+import { log } from './utils/logger';
 
 const app = createApp();
 
 const server = app.listen(env.port, () => {
-  console.log(`ClientSphere API listening on http://localhost:${env.port}`);
+  log('info', 'api_listening', { port: env.port });
 });
 
-function shutdown() {
-  server.close(() => {
+async function shutdown() {
+  log('info', 'api_shutting_down');
+  server.close(async () => {
+    await closePgPool();
     process.exit(0);
   });
 }
 
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+process.on('SIGTERM', () => {
+  void shutdown();
+});
+process.on('SIGINT', () => {
+  void shutdown();
+});
