@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ClientSphere MCP Tool Registry",
+  "tools": [
+    {
+      "name": "crm.search_records",
+      "mode": "read",
+      "timeoutMs": 3000,
+      "allowedRoles": ["sales_rep", "sales_manager", "marketing", "support", "crm_admin"],
+      "inputSchema": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      }
+    },
+    {
+      "name": "crm.get_opportunity_summary",
+      "mode": "read",
+      "timeoutMs": 3000,
+      "allowedRoles": ["sales_rep", "sales_manager", "crm_admin"],
+      "inputSchema": {
+        "type": "object",
+        "required": ["opportunityId"],
+        "properties": {
+          "opportunityId": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "crm.create_followup_task",
+      "mode": "write",
+      "requiresApproval": true,
+      "requiresIdempotencyKey": true,
+      "timeoutMs": 5000,
+      "allowedRoles": ["sales_rep", "sales_manager", "crm_admin"],
+      "inputSchema": {
+        "type": "object",
+        "required": ["title", "dueDate"],
+        "properties": {
+          "title": { "type": "string", "minLength": 2, "maxLength": 255 },
+          "dueDate": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "crm.draft_email",
+      "mode": "write",
+      "requiresApproval": true,
+      "requiresIdempotencyKey": true,
+      "timeoutMs": 5000,
+      "allowedRoles": ["sales_rep", "sales_manager", "marketing", "crm_admin"],
+      "inputSchema": {
+        "type": "object",
+        "required": ["subject", "body"],
+        "properties": {
+          "subject": { "type": "string", "minLength": 2 },
+          "body": { "type": "string", "minLength": 2 }
+        }
+      }
+    }
+  ]
+}

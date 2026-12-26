@@ -1,0 +1,77 @@
+name: ClientSphere CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  web:
+    name: Web (Typecheck, Lint, Test, Build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck:web
+      - run: npm run lint:web
+      - run: npm run test:web
+      - run: npm run build:web
+
+  api:
+    name: Core API (Typecheck, Build, Test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck:api
+      - run: npm run build:api
+      - run: npm run test:api
+
+  intelligence:
+    name: Intelligence Service (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r apps/intelligence/requirements.txt pytest httpx
+      - run: python -m pytest apps/intelligence/tests
+
+  ai-eval-gate:
+    name: Deterministic AI Evaluation Gate
+    runs-on: ubuntu-latest
+    needs: [api]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:api
+      - run: npm run eval:ai
+
+  docker-compose-validate:
+    name: Docker Compose Config Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f infra/docker-compose.yml config -q
+
+  live-provider-smoke:
+    name: Live LLM Smoke Test (Optional / Manual)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && vars.ENABLE_LIVE_LLM_SMOKE == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "Live provider smoke test gated behind manual dispatch and secret configuration."

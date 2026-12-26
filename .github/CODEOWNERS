@@ -1,0 +1,8 @@
+# ClientSphere Code Ownership
+* @clientsphere/platform-maintainers
+/apps/web/ @clientsphere/frontend-team
+/apps/api/ @clientsphere/backend-team
+/apps/intelligence/ @clientsphere/intelligence-team
+/apps/api/src/ai/ @clientsphere/ai-governance
+/docs/prompt-registry.md @clientsphere/ai-governance
+/infra/ @clientsphere/devops-team

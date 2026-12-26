@@ -17,6 +17,7 @@ import { retrieveAuthorizedDocuments } from '../ai/retrieval';
 import { env } from '../config/env';
 import { store } from '../db/store';
 import { authenticate, requireRoles } from '../middleware/auth';
+import { recordAiFallback } from '../middleware/requestContext';
 import { AppError, sendOk } from '../utils/http';
 
 export const aiRouter = Router();
@@ -85,6 +86,7 @@ aiRouter.post('/query', async (req, res, next) => {
       });
     } catch {
       status = 'fallback';
+      recordAiFallback();
       result = await new MockLlmProvider().complete({
         systemPrompt: COPILOT_PROMPT_V1.systemPrompt,
         userPrompt: sanitizedPrompt,

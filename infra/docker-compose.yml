@@ -11,12 +11,20 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/00_init.sql:ro
+      - ./migrations/V1__crm_core_schema.sql:/docker-entrypoint-initdb.d/01_crm_core_schema.sql:ro
+      - ./migrations/V2__ai_embeddings_pgvector.sql:/docker-entrypoint-initdb.d/02_ai_embeddings_pgvector.sql:ro
+    networks:
+      - clientsphere_net
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-clientsphere} -d ${POSTGRES_DB:-clientsphere}"]
       interval: 10s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
 
   redis:
     image: redis:7-alpine
@@ -24,11 +32,106 @@ services:
     restart: unless-stopped
     ports:
       - "6379:6379"
+    networks:
+      - clientsphere_net
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  intelligence:
+    build:
+      context: ../apps/intelligence
+      dockerfile: Dockerfile
+    container_name: clientsphere-intelligence
+    restart: unless-stopped
+    environment:
+      INTELLIGENCE_PORT: 8000
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      LLM_API_KEY: ${LLM_API_KEY:-replace_with_provider_api_key}
+    ports:
+      - "8000:8000"
+    networks:
+      - clientsphere_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    container_name: clientsphere-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      intelligence:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-clientsphere}:${POSTGRES_PASSWORD:-clientsphere_dev_password}@postgres:5432/${POSTGRES_DB:-clientsphere}
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-replace_with_secure_random_access_secret}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-replace_with_secure_random_refresh_secret}
+      AI_ENABLED: ${AI_ENABLED:-true}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      LLM_API_KEY: ${LLM_API_KEY:-replace_with_provider_api_key}
+    ports:
+      - "4000:4000"
+    networks:
+      - clientsphere_net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api/v1}
+        NEXT_PUBLIC_AI_ENABLED: ${AI_ENABLED:-true}
+    container_name: clientsphere-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    networks:
+      - clientsphere_net
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  clientsphere_net:
+    driver: bridge
 
 volumes:
   postgres_data:

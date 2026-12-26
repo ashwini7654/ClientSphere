@@ -1,0 +1,64 @@
+{
+  "info": {
+    "name": "ClientSphere CRM API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Core CRM, Automation, AI Copilot, and MCP endpoints for ClientSphere"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000/api/v1" },
+    { "key": "accessToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth - Login",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"jordan.blake@clientsphere.io\",\n  \"password\": \"ClientSphere!2026\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Leads - List",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": "{{baseUrl}}/leads"
+      }
+    },
+    {
+      "name": "Opportunities - List",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": "{{baseUrl}}/opportunities"
+      }
+    },
+    {
+      "name": "AI Copilot - Query",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+        ],
+        "url": "{{baseUrl}}/ai/query",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"prompt\": \"Summarize Northstar Logistics deal\"\n}"
+        }
+      }
+    },
+    {
+      "name": "MCP - List Tools",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": "{{baseUrl}}/mcp/tools"
+      }
+    }
+  ]
+}

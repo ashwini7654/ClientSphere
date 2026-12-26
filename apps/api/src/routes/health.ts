@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { metricsState } from '../middleware/requestContext';
 
 export const healthRouter = Router();
 
@@ -17,5 +18,22 @@ healthRouter.get('/ready', (_req, res) => {
       database: 'configured',
       redis: 'configured',
     },
+  });
+});
+
+healthRouter.get('/metrics', (_req, res) => {
+  const avgLatencyMs =
+    metricsState.requestCount > 0
+      ? Number((metricsState.totalLatencyMs / metricsState.requestCount).toFixed(2))
+      : 0;
+
+  res.json({
+    service: 'clientsphere-api',
+    uptimeSeconds: Math.floor(process.uptime()),
+    requestCount: metricsState.requestCount,
+    errorCount: metricsState.errorCount,
+    totalLatencyMs: metricsState.totalLatencyMs,
+    avgLatencyMs,
+    aiFallbackCount: metricsState.aiFallbackCount,
   });
 });

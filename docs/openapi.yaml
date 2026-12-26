@@ -1,0 +1,163 @@
+openapi: 3.1.0
+info:
+  title: ClientSphere Enterprise CRM API
+  version: 1.0.0
+  description: Modular REST API for ClientSphere CRM, pipeline management, automations, integrations, AI orchestration, and MCP tools.
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local development API
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ErrorEnvelope:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId: { type: string }
+    PaginationMeta:
+      type: object
+      properties:
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+        totalPages: { type: integer }
+security:
+  - BearerAuth: []
+paths:
+  /auth/signup:
+    post:
+      summary: Register user and issue JWT + refresh token
+      security: []
+      responses:
+        "201": { description: Created }
+  /auth/login:
+    post:
+      summary: Authenticate user
+      security: []
+      responses:
+        "200": { description: Authenticated }
+  /auth/refresh:
+    post:
+      summary: Rotate refresh token
+      security: []
+      responses:
+        "200": { description: Token rotated }
+  /auth/logout:
+    post:
+      summary: Revoke refresh token
+      security: []
+      responses:
+        "200": { description: Logged out }
+  /leads:
+    get:
+      summary: List paginated leads
+      responses:
+        "200": { description: Paginated lead list }
+    post:
+      summary: Create lead
+      responses:
+        "201": { description: Lead created }
+  /leads/{id}/convert:
+    post:
+      summary: Transactionally convert lead into Company, Contact, and Opportunity
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Lead converted }
+  /contacts:
+    get:
+      summary: List contacts with many-to-many company affiliations
+      responses:
+        "200": { description: Paginated contact list }
+    post:
+      summary: Create contact
+      responses:
+        "201": { description: Contact created }
+  /contacts/{id}/companies:
+    post:
+      summary: Link contact to company with role
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Linked }
+  /companies:
+    get:
+      summary: List companies
+      responses:
+        "200": { description: Paginated company list }
+  /pipelines:
+    get:
+      summary: List pipelines and ordered stages
+      responses:
+        "200": { description: Pipeline list }
+  /opportunities:
+    get:
+      summary: List opportunities with collaborating team members
+      responses:
+        "200": { description: Paginated opportunities }
+  /opportunities/{id}/stage:
+    patch:
+      summary: Transition opportunity stage with optimistic concurrency check
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Stage updated }
+        "409": { description: Version conflict }
+  /activities:
+    get:
+      summary: List activities
+      responses:
+        "200": { description: Activity list }
+  /imports:
+    post:
+      summary: Record idempotent CSV import job
+      responses:
+        "201": { description: Import recorded }
+  /automations/trigger:
+    post:
+      summary: Dispatch automation event with loop-guard protection
+      responses:
+        "200": { description: Automation runs }
+  /integrations/lead-capture:
+    post:
+      summary: Idempotent external lead capture webhook
+      security: []
+      responses:
+        "201": { description: Lead captured }
+  /ai/query:
+    post:
+      summary: Grounded AI Sales Copilot query
+      responses:
+        "200": { description: Grounded response with citations }
+  /ai/approvals:
+    get:
+      summary: List human-in-the-loop AI approvals
+      responses:
+        "200": { description: Approvals list }
+  /mcp/tools:
+    get:
+      summary: List allowlisted MCP tools and schemas
+      responses:
+        "200": { description: Tool registry }
+  /mcp/invoke:
+    post:
+      summary: Invoke an MCP tool with RBAC and approval enforcement
+      responses:
+        "200": { description: Tool executed }
