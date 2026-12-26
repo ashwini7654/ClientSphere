@@ -48,8 +48,12 @@ export default function LoginPage() {
     try {
       await login(values.email, values.password);
       router.push('/dashboard');
-    } catch {
-      setServerError('Unable to sign in. Please verify your credentials and try again.');
+    } catch (err) {
+      setServerError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to sign in. Please verify your credentials and try again.',
+      );
     }
   };
 

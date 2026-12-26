@@ -59,6 +59,22 @@ describe('ClientSphere Core REST API', () => {
     expect(afterLogout.status).toBe(401);
   });
 
+  it('rejects login with wrong password or unknown email with 401', async () => {
+    const wrongPass = await request(app).post('/api/v1/auth/login').send({
+      email: 'jordan.blake@clientsphere.io',
+      password: 'WrongPassword!123',
+    });
+    expect(wrongPass.status).toBe(401);
+    expect(wrongPass.body.error.code).toBe('INVALID_CREDENTIALS');
+
+    const unknownEmail = await request(app).post('/api/v1/auth/login').send({
+      email: 'nobody@clientsphere.io',
+      password: 'ClientSphere!2026',
+    });
+    expect(unknownEmail.status).toBe(401);
+    expect(unknownEmail.body.error.code).toBe('INVALID_CREDENTIALS');
+  });
+
   it('validates lead input (400) and converts a lead transactionally', async () => {
     const token = await loginAs('taylor.chen@clientsphere.io');
 

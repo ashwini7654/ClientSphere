@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { TOKEN_STORAGE_KEY, crmApi } from '@/lib/api-client';
+import { TOKEN_STORAGE_KEY, crmApi, mapApiRoleToUiRole } from '@/lib/api-client';
 import type { UserRole, UserSession } from '@/types/crm';
 
 export const USER_ROLES: UserRole[] = [
@@ -18,26 +18,17 @@ export const WORKSPACES = [
   'Global RevOps',
 ];
 
-const DEFAULT_SESSION: UserSession = {
-  id: 'usr-01',
-  name: 'Jordan Blake',
-  email: 'jordan.blake@clientsphere.io',
-  role: 'Sales Manager',
-  workspace: 'North America Enterprise',
-  avatarInitials: 'JB',
-};
-
 const STORAGE_KEY = 'clientsphere_session';
 
 interface AuthContextValue {
   user: UserSession | null;
   isHydrated: boolean;
-  login: (email: string, password?: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
   signup: (data: {
     name: string;
     email: string;
     role: UserRole;
-    password?: string;
+    password: string;
   }) => Promise<void>;
   logout: () => void;
   switchRole: (role: UserRole) => void;
@@ -53,7 +44,7 @@ function getInitials(name: string): string {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserSession | null>(DEFAULT_SESSION);
+  const [user, setUser] = useState<UserSession | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
@@ -83,28 +74,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const login = async (email: string, password = '') => {
-    const tokens = await crmApi.auth.login(email, password);
-    if (tokens) {
-      try {
-        localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tokens));
-      } catch {
-        // ignore storage errors
-      }
+  const login = async (email: string, password: string) => {
+    const authData = await crmApi.auth.login(email, password);
+    try {
+      localStorage.setItem(
+        TOKEN_STORAGE_KEY,
+        JSON.stringify({
+          accessToken: authData.accessToken,
+          refreshToken: authData.refreshToken,
+        }),
+      );
+    } catch {
+      // ignore storage errors
     }
 
-    const displayName = email
-      .split('@')[0]
-      .replace(/[._-]/g, ' ')
-      .replace(/\b\w/g, (c) => c.toUpperCase());
-
     persist({
-      id: 'usr-01',
-      name: displayName || 'Jordan Blake',
-      email,
-      role: 'Sales Manager',
+      id: authData.user.id,
+      name: authData.user.name,
+      email: authData.user.email,
+      role: mapApiRoleToUiRole(authData.user.role),
       workspace: 'North America Enterprise',
-      avatarInitials: getInitials(displayName || 'Jordan Blake'),
+      avatarInitials: getInitials(authData.user.name),
     });
   };
 
@@ -112,29 +102,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     name: string;
     email: string;
     role: UserRole;
-    password?: string;
+    password: string;
   }) => {
-    const tokens = await crmApi.auth.signup({
+    const authData = await crmApi.auth.signup({
       name: data.name,
       email: data.email,
-      password: data.password ?? '',
+      password: data.password,
       role: data.role,
     });
-    if (tokens) {
-      try {
-        localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tokens));
-      } catch {
-        // ignore storage errors
-      }
+    try {
+      localStorage.setItem(
+        TOKEN_STORAGE_KEY,
+        JSON.stringify({
+          accessToken: authData.accessToken,
+          refreshToken: authData.refreshToken,
+        }),
+      );
+    } catch {
+      // ignore storage errors
     }
 
     persist({
-      id: `usr-${Date.now()}`,
-      name: data.name,
-      email: data.email,
-      role: data.role,
+      id: authData.user.id,
+      name: authData.user.name,
+      email: authData.user.email,
+      role: mapApiRoleToUiRole(authData.user.role),
       workspace: 'North America Enterprise',
-      avatarInitials: getInitials(data.name),
+      avatarInitials: getInitials(authData.user.name),
     });
   };
 

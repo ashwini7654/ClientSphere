@@ -64,8 +64,12 @@ export default function SignupPage() {
         password: values.password,
       });
       router.push('/dashboard');
-    } catch {
-      setServerError('Unable to create account right now. Please try again.');
+    } catch (err) {
+      setServerError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to create account right now. Please try again.',
+      );
     }
   };
 

@@ -53,6 +53,34 @@ export function mapUiRoleToApiRole(
   }
 }
 
+export function mapApiRoleToUiRole(
+  role: 'sales_rep' | 'sales_manager' | 'marketing' | 'support' | 'crm_admin',
+): UserRole {
+  switch (role) {
+    case 'sales_rep':
+      return 'Sales Representative';
+    case 'sales_manager':
+      return 'Sales Manager';
+    case 'marketing':
+      return 'Marketing User';
+    case 'support':
+      return 'Support User';
+    case 'crm_admin':
+      return 'CRM Administrator';
+  }
+}
+
+export interface AuthApiResponse {
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    role: 'sales_rep' | 'sales_manager' | 'marketing' | 'support' | 'crm_admin';
+  };
+  accessToken: string;
+  refreshToken: string;
+}
+
 async function fetchWithFallback<T>(url: string, fallback: T): Promise<T> {
   try {
     const controller = new AbortController();
@@ -76,24 +104,28 @@ async function fetchWithFallback<T>(url: string, fallback: T): Promise<T> {
 
 export const crmApi = {
   auth: {
-    async login(
-      email: string,
-      password: string,
-    ): Promise<{ accessToken: string; refreshToken: string } | null> {
+    async login(email: string, password: string): Promise<AuthApiResponse> {
+      let res: Response;
       try {
-        const res = await fetch(`${API_BASE}/auth/login`, {
+        res = await fetch(`${API_BASE}/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password }),
         });
-        if (!res.ok) return null;
-        const json = (await res.json()) as {
-          data?: { accessToken: string; refreshToken: string };
-        };
-        return json.data ?? null;
       } catch {
-        return null;
+        throw new Error('Unable to reach authentication server.');
       }
+
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: AuthApiResponse;
+        error?: { message?: string };
+      };
+
+      if (!res.ok || !json.data) {
+        throw new Error(json.error?.message || 'Invalid email or password.');
+      }
+
+      return json.data;
     },
 
     async signup(payload: {
@@ -101,9 +133,10 @@ export const crmApi = {
       email: string;
       password: string;
       role: UserRole;
-    }): Promise<{ accessToken: string; refreshToken: string } | null> {
+    }): Promise<AuthApiResponse> {
+      let res: Response;
       try {
-        const res = await fetch(`${API_BASE}/auth/signup`, {
+        res = await fetch(`${API_BASE}/auth/signup`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -113,14 +146,22 @@ export const crmApi = {
             role: mapUiRoleToApiRole(payload.role),
           }),
         });
-        if (!res.ok) return null;
-        const json = (await res.json()) as {
-          data?: { accessToken: string; refreshToken: string };
-        };
-        return json.data ?? null;
       } catch {
-        return null;
+        throw new Error('Unable to reach authentication server.');
       }
+
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: AuthApiResponse;
+        error?: { message?: string };
+      };
+
+      if (!res.ok || !json.data) {
+        throw new Error(
+          json.error?.message || 'Unable to create account. Please verify your details.',
+        );
+      }
+
+      return json.data;
     },
 
     async logout(refreshToken: string): Promise<void> {
