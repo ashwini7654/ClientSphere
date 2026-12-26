@@ -26,7 +26,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 import { CopilotDrawer } from '@/components/copilot/CopilotDrawer';
-import { USER_ROLES, WORKSPACES, useAuth } from '@/context/AuthContext';
+import { WORKSPACES, useAuth } from '@/context/AuthContext';
 import { useCopilot } from '@/context/CopilotContext';
 
 const NAV_ITEMS = [
@@ -46,7 +46,7 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, logout, switchRole, switchWorkspace } = useAuth();
+  const { user, isHydrated, logout, switchWorkspace } = useAuth();
   const { toggle: toggleCopilot, isOpen: isCopilotOpen } = useCopilot();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -55,6 +55,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (isHydrated && !user) {
+      router.replace('/login');
+    }
+  }, [isHydrated, user, router]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -66,6 +72,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  if (!isHydrated || !user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-sm">
+        Verifying workspace session...
+      </div>
+    );
+  }
 
   const handleLogout = () => {
     logout();
@@ -86,9 +100,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800">
           <Link href="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
-            <div className="h-8 w-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-sm shrink-0">
-              CS
-            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/clientsphere-logo.png"
+              alt="ClientSphere logo"
+              className="h-8 w-8 rounded-lg object-cover bg-white shrink-0"
+            />
             {!collapsed && (
               <span className="font-semibold text-white tracking-tight truncate">
                 ClientSphere
@@ -304,14 +321,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="flex items-center gap-2 pl-2 pr-2.5 py-1.5 rounded-lg hover:bg-slate-100"
               >
                 <div className="h-8 w-8 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-semibold">
-                  {user?.avatarInitials ?? 'JB'}
+                  {user.avatarInitials}
                 </div>
                 <div className="hidden lg:block text-left">
                   <p className="text-xs font-semibold text-slate-900 leading-none">
-                    {user?.name ?? 'Jordan Blake'}
+                    {user.name}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {user?.role ?? 'Sales Manager'}
+                    {user.role}
                   </p>
                 </div>
                 <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
@@ -321,35 +338,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <div className="absolute right-0 mt-2 w-64 rounded-xl bg-white border border-slate-200 shadow-lg p-3 z-40 space-y-3">
                   <div className="pb-2 border-b border-slate-100">
                     <p className="text-sm font-semibold text-slate-900">
-                      {user?.name ?? 'Jordan Blake'}
+                      {user.name}
                     </p>
-                    <p className="text-xs text-slate-500">{user?.email}</p>
+                    <p className="text-xs text-slate-500">{user.email}</p>
                     <span className="inline-block mt-1.5 px-2 py-0.5 text-[11px] font-medium rounded-full bg-indigo-50 text-indigo-700">
-                      {user?.role ?? 'Sales Manager'}
+                      {user.role}
                     </span>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="role-switcher"
-                      className="block text-[11px] font-medium text-slate-500 mb-1"
-                    >
-                      Switch Role View
-                    </label>
-                    <select
-                      id="role-switcher"
-                      value={user?.role ?? 'Sales Manager'}
-                      onChange={(e) =>
-                        switchRole(e.target.value as (typeof USER_ROLES)[number])
-                      }
-                      className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
-                    >
-                      {USER_ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
                   </div>
 
                   <button

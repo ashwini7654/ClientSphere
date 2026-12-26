@@ -7,6 +7,11 @@ export const metadata: Metadata = {
   title: 'ClientSphere — Enterprise CRM & Revenue Operations',
   description:
     'Enterprise CRM, Sales Pipeline, Relationship Management & Workflow Automation Platform',
+  icons: {
+    icon: '/clientsphere-logo.png',
+    shortcut: '/clientsphere-logo.png',
+    apple: '/clientsphere-logo.png',
+  },
 };
 
 export default function RootLayout({

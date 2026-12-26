@@ -63,9 +63,12 @@ export default function LoginPage() {
       <div className="hidden lg:flex flex-col justify-between bg-slate-900 text-white p-12 relative overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-br from-indigo-600/20 via-slate-900 to-slate-950 pointer-events-none" />
         <div className="relative z-10 flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-indigo-600 flex items-center justify-center font-bold text-lg shadow-lg shadow-indigo-500/30">
-            CS
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/clientsphere-logo.png"
+            alt="ClientSphere logo"
+            className="h-10 w-10 rounded-xl object-cover bg-white shadow-lg shadow-indigo-500/30"
+          />
           <span className="text-xl font-semibold tracking-tight">ClientSphere</span>
         </div>
 
@@ -104,9 +107,12 @@ export default function LoginPage() {
         <div className="w-full max-w-md space-y-8 bg-white p-8 rounded-2xl border border-slate-200 shadow-sm">
           <div className="space-y-2">
             <div className="flex items-center gap-2 lg:hidden mb-4">
-              <div className="h-8 w-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-sm">
-                CS
-              </div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/clientsphere-logo.png"
+                alt="ClientSphere logo"
+                className="h-8 w-8 rounded-lg object-cover bg-white border border-slate-200"
+              />
               <span className="font-semibold text-slate-900">ClientSphere</span>
             </div>
             <h2 className="text-2xl font-semibold text-slate-900">Sign in to your workspace</h2>

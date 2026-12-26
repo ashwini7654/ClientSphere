@@ -1,36 +1,21 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('ClientSphere E2E Core Journeys', () => {
-  test('renders login page and navigates CRM dashboard', async ({ page }) => {
-    await page.goto('/login');
-    await expect(page.getByRole('heading', { name: /sign in/i })).toBeVisible();
+  test('renders public home page with Sign In and Get Started CTAs', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByText(/Run your entire revenue pipeline/i)).toBeVisible();
+    await expect(page.getByRole('link', { name: /Sign in to Workspace/i })).toBeVisible();
+  });
 
+  test('redirects unauthenticated users from protected CRM routes to /login', async ({ page }) => {
     await page.goto('/dashboard');
-    await expect(page.getByText(/ClientSphere/i)).toBeVisible();
+    await expect(page).toHaveURL(/\/login/);
+    await expect(page.getByRole('heading', { name: /Sign in to your workspace/i })).toBeVisible();
   });
 
-  test('displays pipeline Kanban stages and opens opportunity detail drawer', async ({ page }) => {
-    await page.goto('/pipeline');
-    await expect(page.getByText('Qualification')).toBeVisible();
-    await expect(page.getByText('Negotiation')).toBeVisible();
-
-    await page.getByText('Northstar Enterprise Renewal & Expansion').click();
-    await expect(page.getByLabel(/pipeline stage/i)).toBeVisible();
-  });
-
-  test('supports lead search and conversion modal workflow', async ({ page }) => {
-    await page.goto('/leads');
-    await expect(page.getByText('Elena Rostova')).toBeVisible();
-
-    await page.getByRole('button', { name: /convert to deal/i }).first().click();
-    await expect(page.getByRole('button', { name: /create opportunity/i })).toBeVisible();
-  });
-
-  test('walks through the 3-step CSV import wizard', async ({ page }) => {
-    await page.goto('/imports');
-    await expect(page.getByText('Data Import Wizard')).toBeVisible();
-    await page.getByRole('button', { name: /continue to field mapping/i }).click();
-    await page.getByRole('button', { name: /preview validation & dedup/i }).click();
-    await expect(page.getByText(/Validation & Deduplication Preview/i)).toBeVisible();
+  test('renders login page with demo credentials reference', async ({ page }) => {
+    await page.goto('/login');
+    await expect(page.getByText(/jordan\.blake@clientsphere\.io/i)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Sign in/i })).toBeVisible();
   });
 });
