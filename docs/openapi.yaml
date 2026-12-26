@@ -161,3 +161,30 @@ paths:
       summary: Invoke an MCP tool with RBAC and approval enforcement
       responses:
         "200": { description: Tool executed }
+  /integrations/calendar/events:
+    post:
+      summary: Schedule a sandbox calendar event with consent and idempotency checks
+      responses:
+        "201": { description: Calendar event scheduled in sandbox }
+        "403": { description: Attendee consent required }
+  /ai/workflows/lead-qualification:
+    post:
+      summary: Start bounded lead qualification agent workflow (creates HITL approval checkpoint)
+      responses:
+        "201": { description: Workflow started and paused at await_approval }
+  /ai/workflows/{runId}/resume:
+    post:
+      summary: Resume lead qualification workflow with human approval or rejection
+      responses:
+        "200": { description: Workflow resumed }
+  /ready:
+    get:
+      summary: Readiness probe checking PostgreSQL and Redis connectivity
+      responses:
+        "200": { description: All configured dependencies ready }
+        "503": { description: One or more dependencies unreachable }
+  /metrics:
+    get:
+      summary: Basic operational metrics (uptime, request count, error count, latency, AI fallbacks)
+      responses:
+        "200": { description: Metrics snapshot }

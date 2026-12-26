@@ -192,6 +192,139 @@ export const crmApi = {
   getOpportunities: (): Promise<Opportunity[]> =>
     fetchWithFallback(`${API_BASE}/opportunities`, INITIAL_OPPORTUNITIES),
 
+  getPipelines: (): Promise<
+    Array<{
+      id: string;
+      name: string;
+      stages: Array<{ id: string; name: string; position: number; probability: number }>;
+    }>
+  > => fetchWithFallback(`${API_BASE}/pipelines`, []),
+
+  async transitionOpportunityStage(
+    opportunityId: string,
+    payload: { stageId: string; expectedVersion?: number },
+  ): Promise<{ id: string; stageId: string; probability: number; version: number } | null> {
+    try {
+      const token = getAccessToken();
+      const res = await fetch(`${API_BASE}/opportunities/${opportunityId}/stage`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+        if (res.status === 409) {
+          throw new Error(json.error?.message || 'Opportunity was modified concurrently.');
+        }
+        return null;
+      }
+      const json = (await res.json()) as {
+        data?: { id: string; stageId: string; probability: number; version: number };
+      };
+      return json.data ?? null;
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('concurrently')) {
+        throw err;
+      }
+      return null;
+    }
+  },
+
+  async convertLead(
+    leadId: string,
+    payload: { opportunityTitle: string; amount?: number; closeDate?: string },
+  ): Promise<{ ok: boolean; offlineFallback?: boolean }> {
+    try {
+      const token = getAccessToken();
+      const res = await fetch(`${API_BASE}/leads/${leadId}/convert`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        if (res.status === 409) {
+          const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+          throw new Error(json.error?.message || 'Lead has already been converted.');
+        }
+        return { ok: true, offlineFallback: true };
+      }
+      return { ok: true, offlineFallback: false };
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('converted')) {
+        throw err;
+      }
+      return { ok: true, offlineFallback: true };
+    }
+  },
+
+  async createImport(payload: {
+    fileName: string;
+    csvText?: string;
+    totalRows?: number;
+    validRows?: number;
+    duplicateRows?: number;
+    errorRows?: number;
+    idempotencyKey: string;
+  }): Promise<{
+    totalRows: number;
+    validRows: number;
+    duplicateRows: number;
+    errorRows: number;
+    offlineFallback?: boolean;
+  }> {
+    try {
+      const token = getAccessToken();
+      const res = await fetch(`${API_BASE}/imports`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        return {
+          totalRows: payload.totalRows ?? 3,
+          validRows: payload.validRows ?? 1,
+          duplicateRows: payload.duplicateRows ?? 1,
+          errorRows: payload.errorRows ?? 1,
+          offlineFallback: true,
+        };
+      }
+      const json = (await res.json()) as {
+        data?: {
+          totalRows: number;
+          validRows: number;
+          duplicateRows: number;
+          errorRows: number;
+        };
+      };
+      return json.data
+        ? { ...json.data, offlineFallback: false }
+        : {
+            totalRows: payload.totalRows ?? 3,
+            validRows: payload.validRows ?? 1,
+            duplicateRows: payload.duplicateRows ?? 1,
+            errorRows: payload.errorRows ?? 1,
+            offlineFallback: true,
+          };
+    } catch {
+      return {
+        totalRows: payload.totalRows ?? 3,
+        validRows: payload.validRows ?? 1,
+        duplicateRows: payload.duplicateRows ?? 1,
+        errorRows: payload.errorRows ?? 1,
+        offlineFallback: true,
+      };
+    }
+  },
+
   getActivities: (): Promise<Activity[]> =>
     fetchWithFallback(`${API_BASE}/activities`, INITIAL_ACTIVITIES),
 

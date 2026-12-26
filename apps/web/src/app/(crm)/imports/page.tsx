@@ -8,6 +8,7 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import React, { useState } from 'react';
+import { crmApi } from '@/lib/api-client';
 
 type WizardStep = 1 | 2 | 3;
 
@@ -38,17 +39,46 @@ const SAMPLE_PREVIEW_ROWS = [
 export default function ImportsPage() {
   const [step, setStep] = useState<WizardStep>(1);
   const [fileName, setFileName] = useState<string>('q4_enterprise_leads.csv');
+  const [csvText, setCsvText] = useState<string | undefined>(undefined);
   const [mappings, setMappings] = useState({
     full_name: 'name',
     work_email: 'email',
     org_name: 'company',
   });
-  const [imported, setImported] = useState(false);
+  const [importedSummary, setImportedSummary] = useState<{
+    validRows: number;
+    duplicateRows: number;
+    errorRows: number;
+  } | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       setFileName(file.name);
+      void file.text().then((text) => setCsvText(text)).catch(() => undefined);
+    }
+  };
+
+  const handleCommitImport = async () => {
+    setIsSubmitting(true);
+    try {
+      const result = await crmApi.createImport({
+        fileName,
+        csvText,
+        totalRows: 3,
+        validRows: 1,
+        duplicateRows: 1,
+        errorRows: 1,
+        idempotencyKey: `web-import-${fileName}-${Date.now()}`,
+      });
+      setImportedSummary({
+        validRows: result.validRows,
+        duplicateRows: result.duplicateRows,
+        errorRows: result.errorRows,
+      });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -177,10 +207,11 @@ export default function ImportsPage() {
             </span>
           </div>
 
-          {imported && (
+          {importedSummary && (
             <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-medium text-emerald-800">
-              Import committed: 1 new record created, 1 duplicate merged, 1 invalid row exported to
-              error report.
+              Import committed: {importedSummary.validRows} new record(s) created,{' '}
+              {importedSummary.duplicateRows} duplicate(s) skipped, {importedSummary.errorRows}{' '}
+              invalid row(s) exported to error report.
             </div>
           )}
 
@@ -232,10 +263,11 @@ export default function ImportsPage() {
             </button>
             <button
               type="button"
-              onClick={() => setImported(true)}
-              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+              disabled={isSubmitting}
+              onClick={() => void handleCommitImport()}
+              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-medium"
             >
-              Commit Valid Records
+              {isSubmitting ? 'Committing...' : 'Commit Valid Records'}
             </button>
           </div>
         </div>

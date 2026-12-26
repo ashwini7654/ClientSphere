@@ -15,6 +15,8 @@ import { ALLOWED_CRM_TOOLS, COPILOT_PROMPT_V1 } from '../ai/prompts/copilot';
 import { getLlmProvider, MockLlmProvider } from '../ai/provider';
 import { retrieveAuthorizedDocuments } from '../ai/retrieval';
 import { env } from '../config/env';
+import { pgRepo } from '../db/pgRepository';
+import { isPgEnabled } from '../db/pool';
 import { store } from '../db/store';
 import { authenticate, requireRoles } from '../middleware/auth';
 import { recordAiFallback } from '../middleware/requestContext';
@@ -52,8 +54,7 @@ aiRouter.post('/query', async (req, res, next) => {
     }
 
     if (detectPromptInjection(body.prompt)) {
-      store.aiRequestLogs.push({
-        id: crypto.randomUUID(),
+      const blockedEntry = {
         tenantId: auth.organizationId,
         userId: auth.userId,
         correlationId: req.correlationId,
@@ -62,9 +63,17 @@ aiRouter.post('/query', async (req, res, next) => {
         promptTokens: 0,
         completionTokens: 0,
         latencyMs: Date.now() - startedAt,
-        status: 'blocked',
-        createdAt: new Date().toISOString(),
-      });
+        status: 'blocked' as const,
+      };
+      if (isPgEnabled()) {
+        await pgRepo.recordAiRequestLog(blockedEntry);
+      } else {
+        store.aiRequestLogs.push({
+          id: crypto.randomUUID(),
+          ...blockedEntry,
+          createdAt: new Date().toISOString(),
+        });
+      }
       throw new AppError(
         400,
         'PROMPT_POLICY_VIOLATION',
@@ -73,7 +82,7 @@ aiRouter.post('/query', async (req, res, next) => {
     }
 
     const sanitizedPrompt = redactSensitiveData(body.prompt);
-    const contextDocs = retrieveAuthorizedDocuments(auth, sanitizedPrompt);
+    const contextDocs = await retrieveAuthorizedDocuments(auth, sanitizedPrompt);
 
     let result;
     let status: 'success' | 'fallback' = 'success';
@@ -95,8 +104,7 @@ aiRouter.post('/query', async (req, res, next) => {
       });
     }
 
-    store.aiRequestLogs.push({
-      id: crypto.randomUUID(),
+    const logEntry = {
       tenantId: auth.organizationId,
       userId: auth.userId,
       correlationId: req.correlationId,
@@ -106,8 +114,16 @@ aiRouter.post('/query', async (req, res, next) => {
       completionTokens: result.completionTokens,
       latencyMs: Date.now() - startedAt,
       status,
-      createdAt: new Date().toISOString(),
-    });
+    };
+    if (isPgEnabled()) {
+      await pgRepo.recordAiRequestLog(logEntry);
+    } else {
+      store.aiRequestLogs.push({
+        id: crypto.randomUUID(),
+        ...logEntry,
+        createdAt: new Date().toISOString(),
+      });
+    }
 
     sendOk(req, res, {
       answer: redactSensitiveData(result.answer),
@@ -125,17 +141,23 @@ aiRouter.post('/query', async (req, res, next) => {
   }
 });
 
-aiRouter.get('/approvals', (req, res) => {
-  const auth = req.auth!;
-  const items = store.aiApprovals.filter((a) => a.tenantId === auth.organizationId);
-  sendOk(req, res, items);
+aiRouter.get('/approvals', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const items = isPgEnabled()
+      ? await pgRepo.listAiApprovals(auth.organizationId)
+      : store.aiApprovals.filter((a) => a.tenantId === auth.organizationId);
+    sendOk(req, res, items);
+  } catch (err) {
+    next(err);
+  }
 });
 
-aiRouter.post('/approvals', (req, res, next) => {
+aiRouter.post('/approvals', async (req, res, next) => {
   try {
     const auth = req.auth!;
     const body = proposeApprovalSchema.parse(req.body);
-    const approval = {
+    const approvalInput = {
       id: crypto.randomUUID(),
       tenantId: auth.organizationId,
       requestedBy: auth.userId,
@@ -144,8 +166,13 @@ aiRouter.post('/approvals', (req, res, next) => {
       proposedAction: body.proposedAction,
       decision: 'pending' as const,
       decidedAt: null,
-      createdAt: new Date().toISOString(),
     };
+    if (isPgEnabled()) {
+      const created = await pgRepo.createAiApproval(approvalInput);
+      sendOk(req, res, created, 201);
+      return;
+    }
+    const approval = { ...approvalInput, createdAt: new Date().toISOString() };
     store.aiApprovals.unshift(approval);
     sendOk(req, res, approval, 201);
   } catch (err) {
@@ -156,9 +183,30 @@ aiRouter.post('/approvals', (req, res, next) => {
 aiRouter.post(
   '/approvals/:id/decide',
   requireRoles('sales_manager', 'crm_admin'),
-  (req, res, next) => {
+  async (req, res, next) => {
     try {
       const auth = req.auth!;
+      const body = decideApprovalSchema.parse(req.body);
+
+      if (isPgEnabled()) {
+        const list = await pgRepo.listAiApprovals(auth.organizationId);
+        const existing = list.find((a) => a.id === req.params.id);
+        if (!existing) {
+          throw new AppError(404, 'NOT_FOUND', 'Approval request not found.');
+        }
+        if (existing.decision !== 'pending') {
+          throw new AppError(409, 'ALREADY_DECIDED', 'Approval request has already been decided.');
+        }
+        const updated = await pgRepo.decideAiApproval(
+          existing.id,
+          auth.organizationId,
+          auth.userId,
+          body.decision,
+        );
+        sendOk(req, res, updated);
+        return;
+      }
+
       const approval = store.aiApprovals.find(
         (a) => a.id === req.params.id && a.tenantId === auth.organizationId,
       );
@@ -169,7 +217,6 @@ aiRouter.post(
         throw new AppError(409, 'ALREADY_DECIDED', 'Approval request has already been decided.');
       }
 
-      const body = decideApprovalSchema.parse(req.body);
       approval.decision = body.decision;
       approval.approvedBy = auth.userId;
       approval.decidedAt = new Date().toISOString();
@@ -195,11 +242,11 @@ const startWorkflowSchema = z.object({
   leadId: z.string().min(1),
 });
 
-aiRouter.post('/workflows/lead-qualification', (req, res, next) => {
+aiRouter.post('/workflows/lead-qualification', async (req, res, next) => {
   try {
     const auth = req.auth!;
     const body = startWorkflowSchema.parse(req.body);
-    const state = startLeadQualificationWorkflow(auth, body.leadId);
+    const state = await startLeadQualificationWorkflow(auth, body.leadId);
     sendOk(req, res, state, 201);
   } catch (err) {
     next(err);

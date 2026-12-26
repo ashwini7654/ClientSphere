@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRightCircle,
   Check,
@@ -9,7 +9,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { crmApi } from '@/lib/api-client';
 import { INITIAL_LEADS } from '@/lib/fixtures';
 import type { Lead, LeadStatus } from '@/types/crm';
@@ -22,6 +22,7 @@ const STATUS_STYLES: Record<LeadStatus, string> = {
 };
 
 export default function LeadsPage() {
+  const queryClient = useQueryClient();
   const { data: initialLeads = INITIAL_LEADS } = useQuery({
     queryKey: ['leads'],
     queryFn: crmApi.getLeads,
@@ -35,6 +36,31 @@ export default function LeadsPage() {
   const [convertLead, setConvertLead] = useState<Lead | null>(null);
   const [dealTitle, setDealTitle] = useState('');
   const [convertedBanner, setConvertedBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLeads(initialLeads);
+  }, [initialLeads]);
+
+  const convertMutation = useMutation({
+    mutationFn: async (vars: { lead: Lead; title: string }) =>
+      crmApi.convertLead(vars.lead.id, {
+        opportunityTitle: vars.title,
+        amount: vars.lead.estimatedValue,
+      }),
+    onSuccess: (_res, vars) => {
+      setLeads((prev) =>
+        prev.map((l) => (l.id === vars.lead.id ? { ...l, status: 'Qualified' } : l)),
+      );
+      setConvertedBanner(`Converted ${vars.lead.name} into deal "${vars.title}".`);
+      setConvertLead(null);
+      void queryClient.invalidateQueries({ queryKey: ['leads'] });
+      void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
+    },
+    onError: (err) => {
+      setConvertedBanner(err instanceof Error ? err.message : 'Unable to convert lead.');
+      setConvertLead(null);
+    },
+  });
 
   const filtered = useMemo(() => {
     return leads.filter((lead) => {
@@ -68,12 +94,8 @@ export default function LeadsPage() {
 
   const handleConfirmConvert = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!convertLead) return;
-    setLeads((prev) =>
-      prev.map((l) => (l.id === convertLead.id ? { ...l, status: 'Qualified' } : l)),
-    );
-    setConvertedBanner(`Converted ${convertLead.name} into deal "${dealTitle}".`);
-    setConvertLead(null);
+    if (!convertLead || convertMutation.isPending) return;
+    convertMutation.mutate({ lead: convertLead, title: dealTitle });
   };
 
   return (

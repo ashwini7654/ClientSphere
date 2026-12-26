@@ -35,10 +35,10 @@ function assertWorkflowPermission(auth: AuthContext): void {
   }
 }
 
-export function startLeadQualificationWorkflow(
+export async function startLeadQualificationWorkflow(
   auth: AuthContext,
   leadId: string,
-): AgentWorkflowState {
+): Promise<AgentWorkflowState> {
   assertWorkflowPermission(auth);
 
   const lead = store.leads.find(
@@ -77,7 +77,7 @@ export function startLeadQualificationWorkflow(
   // Node 2: retrieve_context
   state.currentNode = 'retrieve_context';
   state.iterations += 1;
-  const docs = retrieveAuthorizedDocuments(auth, `${lead.companyName} ${lead.name}`, 3);
+  const docs = await retrieveAuthorizedDocuments(auth, `${lead.companyName} ${lead.name}`, 3);
   state.contextTitles = docs.map((d) => d.title);
   state.history.push({
     node: 'retrieve_context',

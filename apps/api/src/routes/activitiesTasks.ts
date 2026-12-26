@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { pgRepo } from '../db/pgRepository';
+import { isPgEnabled } from '../db/pool';
 import { store } from '../db/store';
 import { authenticate } from '../middleware/auth';
 import { parsePagination, sendOk, sendPaginated } from '../utils/http';
@@ -27,14 +29,23 @@ const createTaskSchema = z.object({
   opportunityId: z.string().uuid().optional(),
 });
 
-activitiesRouter.get('/', (req, res) => {
-  const auth = req.auth!;
-  const { page, limit, offset } = parsePagination(req);
-  const items = store.activities.filter((a) => a.organizationId === auth.organizationId);
-  sendPaginated(req, res, items.slice(offset, offset + limit), items.length, page, limit);
+activitiesRouter.get('/', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const { page, limit, offset } = parsePagination(req);
+    if (isPgEnabled()) {
+      const { items, total } = await pgRepo.listActivities(auth.organizationId, limit, offset);
+      sendPaginated(req, res, items, total, page, limit);
+      return;
+    }
+    const items = store.activities.filter((a) => a.organizationId === auth.organizationId);
+    sendPaginated(req, res, items.slice(offset, offset + limit), items.length, page, limit);
+  } catch (err) {
+    next(err);
+  }
 });
 
-activitiesRouter.post('/', (req, res, next) => {
+activitiesRouter.post('/', async (req, res, next) => {
   try {
     const auth = req.auth!;
     const body = createActivitySchema.parse(req.body);
@@ -45,6 +56,11 @@ activitiesRouter.post('/', (req, res, next) => {
       ...body,
       occurredAt: new Date().toISOString(),
     };
+    if (isPgEnabled()) {
+      const created = await pgRepo.createActivity(activity);
+      sendOk(req, res, created, 201);
+      return;
+    }
     store.activities.unshift(activity);
     sendOk(req, res, activity, 201);
   } catch (err) {
@@ -52,14 +68,23 @@ activitiesRouter.post('/', (req, res, next) => {
   }
 });
 
-tasksRouter.get('/', (req, res) => {
-  const auth = req.auth!;
-  const { page, limit, offset } = parsePagination(req);
-  const items = store.tasks.filter((t) => t.organizationId === auth.organizationId);
-  sendPaginated(req, res, items.slice(offset, offset + limit), items.length, page, limit);
+tasksRouter.get('/', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const { page, limit, offset } = parsePagination(req);
+    if (isPgEnabled()) {
+      const { items, total } = await pgRepo.listTasks(auth.organizationId, limit, offset);
+      sendPaginated(req, res, items, total, page, limit);
+      return;
+    }
+    const items = store.tasks.filter((t) => t.organizationId === auth.organizationId);
+    sendPaginated(req, res, items.slice(offset, offset + limit), items.length, page, limit);
+  } catch (err) {
+    next(err);
+  }
 });
 
-tasksRouter.post('/', (req, res, next) => {
+tasksRouter.post('/', async (req, res, next) => {
   try {
     const auth = req.auth!;
     const body = createTaskSchema.parse(req.body);
@@ -70,6 +95,11 @@ tasksRouter.post('/', (req, res, next) => {
       status: 'Open' as const,
       ...body,
     };
+    if (isPgEnabled()) {
+      const created = await pgRepo.createTask(task);
+      sendOk(req, res, created, 201);
+      return;
+    }
     store.tasks.unshift(task);
     sendOk(req, res, task, 201);
   } catch (err) {

@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from typing import Optional
 from pydantic import BaseModel, Field
 
 
@@ -35,7 +38,7 @@ EXECUTIVE_TITLES = ("vp", "vice president", "director", "head", "chief", "cxo", 
 
 def score_lead(
     payload: LeadScoreInput,
-    config: LeadScoringConfig | None = None,
+    config: Optional[LeadScoringConfig] = None,
 ) -> LeadScoreResult:
     cfg = config or LeadScoringConfig()
     factors: list[LeadScoreFactor] = []

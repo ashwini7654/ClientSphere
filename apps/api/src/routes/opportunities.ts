@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { pgRepo } from '../db/pgRepository';
+import { isPgEnabled } from '../db/pool';
 import { store } from '../db/store';
 import { authenticate, canAccessRecord } from '../middleware/auth';
 import { AppError, parsePagination, sendOk, sendPaginated } from '../utils/http';
@@ -32,35 +34,97 @@ const assignTeamMemberSchema = z.object({
   splitPercent: z.number().int().min(0).max(100).default(0),
 });
 
-pipelinesRouter.get('/', (req, res) => {
-  const auth = req.auth!;
-  const items = store.pipelines.filter((p) => p.organizationId === auth.organizationId);
-  sendOk(req, res, items);
+pipelinesRouter.get('/', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const items = isPgEnabled()
+      ? await pgRepo.listPipelines(auth.organizationId)
+      : store.pipelines.filter((p) => p.organizationId === auth.organizationId);
+    sendOk(req, res, items);
+  } catch (err) {
+    next(err);
+  }
 });
 
-opportunitiesRouter.get('/', (req, res) => {
-  const auth = req.auth!;
-  const { page, limit, offset } = parsePagination(req);
+opportunitiesRouter.get('/', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const { page, limit, offset } = parsePagination(req);
 
-  const visible = store.opportunities
-    .filter((opp) => {
-      const collaborators = store.opportunityTeamMembers
-        .filter((m) => m.opportunityId === opp.id)
-        .map((m) => m.userId);
-      return canAccessRecord(auth, opp, collaborators);
-    })
-    .map((opp) => ({
-      ...opp,
-      teamMembers: store.opportunityTeamMembers.filter((m) => m.opportunityId === opp.id),
-    }));
+    if (isPgEnabled()) {
+      const { opportunities, teamMembers } = await pgRepo.listOpportunities(auth.organizationId);
+      const visible = opportunities
+        .filter((opp) => {
+          const collaborators = teamMembers
+            .filter((m) => m.opportunityId === opp.id)
+            .map((m) => m.userId);
+          return canAccessRecord(auth, opp, collaborators);
+        })
+        .map((opp) => ({
+          ...opp,
+          teamMembers: teamMembers.filter((m) => m.opportunityId === opp.id),
+        }));
+      sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+      return;
+    }
 
-  sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+    const visible = store.opportunities
+      .filter((opp) => {
+        const collaborators = store.opportunityTeamMembers
+          .filter((m) => m.opportunityId === opp.id)
+          .map((m) => m.userId);
+        return canAccessRecord(auth, opp, collaborators);
+      })
+      .map((opp) => ({
+        ...opp,
+        teamMembers: store.opportunityTeamMembers.filter((m) => m.opportunityId === opp.id),
+      }));
+
+    sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+  } catch (err) {
+    next(err);
+  }
 });
 
-opportunitiesRouter.post('/', (req, res, next) => {
+opportunitiesRouter.post('/', async (req, res, next) => {
   try {
     const auth = req.auth!;
     const body = createOppSchema.parse(req.body);
+
+    if (isPgEnabled()) {
+      const company = await pgRepo.findCompanyById(body.companyId);
+      if (!company || company.organizationId !== auth.organizationId) {
+        throw new AppError(404, 'NOT_FOUND', 'Company not found.');
+      }
+      const pipelines = await pgRepo.listPipelines(auth.organizationId);
+      const pipeline =
+        pipelines.find((p) => !body.pipelineId || p.id === body.pipelineId) ?? pipelines[0];
+      if (!pipeline || pipeline.stages.length === 0) {
+        throw new AppError(422, 'NO_PIPELINE', 'Pipeline not configured.');
+      }
+      const stage =
+        (body.stageId ? pipeline.stages.find((s) => s.id === body.stageId) : pipeline.stages[0]) ??
+        pipeline.stages[0];
+
+      const opp = await pgRepo.createOpportunity({
+        id: crypto.randomUUID(),
+        organizationId: auth.organizationId,
+        pipelineId: pipeline.id,
+        stageId: stage.id,
+        companyId: company.id,
+        ownerId: auth.userId,
+        teamId: auth.teamId,
+        title: body.title,
+        amount: body.amount,
+        probability: stage.probability,
+        closeDate: body.closeDate,
+        nextStep: body.nextStep,
+        version: 1,
+      });
+      sendOk(req, res, opp, 201);
+      return;
+    }
+
     const company = store.companies.find((c) => c.id === body.companyId);
     if (!company || company.organizationId !== auth.organizationId) {
       throw new AppError(404, 'NOT_FOUND', 'Company not found.');
@@ -104,9 +168,28 @@ opportunitiesRouter.post('/', (req, res, next) => {
   }
 });
 
-opportunitiesRouter.patch('/:id/stage', (req, res, next) => {
+opportunitiesRouter.patch('/:id/stage', async (req, res, next) => {
   try {
     const auth = req.auth!;
+    const body = stageTransitionSchema.parse(req.body);
+
+    if (isPgEnabled()) {
+      const found = await pgRepo.findOpportunityById(req.params.id);
+      if (!found || !canAccessRecord(auth, found.opportunity, found.collaborators)) {
+        throw new AppError(404, 'NOT_FOUND', 'Opportunity not found.');
+      }
+      const updated = await pgRepo.transitionOpportunityStage({
+        opportunityId: found.opportunity.id,
+        organizationId: auth.organizationId,
+        actorId: auth.userId,
+        stageId: body.stageId,
+        expectedVersion: body.expectedVersion,
+        correlationId: req.correlationId,
+      });
+      sendOk(req, res, updated);
+      return;
+    }
+
     const opp = store.opportunities.find((o) => o.id === req.params.id);
     const collaborators = opp
       ? store.opportunityTeamMembers.filter((m) => m.opportunityId === opp.id).map((m) => m.userId)
@@ -116,7 +199,6 @@ opportunitiesRouter.patch('/:id/stage', (req, res, next) => {
       throw new AppError(404, 'NOT_FOUND', 'Opportunity not found.');
     }
 
-    const body = stageTransitionSchema.parse(req.body);
     if (body.expectedVersion !== undefined && body.expectedVersion !== opp.version) {
       throw new AppError(409, 'VERSION_CONFLICT', 'Opportunity was modified concurrently.');
     }
@@ -149,15 +231,37 @@ opportunitiesRouter.patch('/:id/stage', (req, res, next) => {
   }
 });
 
-opportunitiesRouter.post('/:id/team', (req, res, next) => {
+opportunitiesRouter.post('/:id/team', async (req, res, next) => {
   try {
     const auth = req.auth!;
+    const body = assignTeamMemberSchema.parse(req.body);
+
+    if (isPgEnabled()) {
+      const found = await pgRepo.findOpportunityById(req.params.id);
+      if (!found || !canAccessRecord(auth, found.opportunity, found.collaborators)) {
+        throw new AppError(404, 'NOT_FOUND', 'Opportunity not found.');
+      }
+      const targetUser = await pgRepo.findUserInOrg(body.userId, auth.organizationId);
+      if (!targetUser) {
+        throw new AppError(404, 'USER_NOT_FOUND', 'Collaborating user not found in organization.');
+      }
+      const result = await pgRepo.assignOpportunityTeamMember({
+        id: crypto.randomUUID(),
+        organizationId: auth.organizationId,
+        opportunityId: found.opportunity.id,
+        userId: body.userId,
+        memberRole: body.memberRole,
+        splitPercent: body.splitPercent,
+      });
+      sendOk(req, res, result.member, result.created ? 201 : 200);
+      return;
+    }
+
     const opp = store.opportunities.find((o) => o.id === req.params.id);
     if (!opp || !canAccessRecord(auth, opp)) {
       throw new AppError(404, 'NOT_FOUND', 'Opportunity not found.');
     }
 
-    const body = assignTeamMemberSchema.parse(req.body);
     const targetUser = store.users.find(
       (u) => u.id === body.userId && u.organizationId === auth.organizationId,
     );

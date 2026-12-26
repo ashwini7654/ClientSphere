@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { pgRepo } from '../db/pgRepository';
+import { isPgEnabled } from '../db/pool';
 import { store } from '../db/store';
 import { authenticate, canAccessRecord, redactContactFields } from '../middleware/auth';
 import { AppError, parsePagination, sendOk, sendPaginated } from '../utils/http';
@@ -40,32 +42,63 @@ const createCompanySchema = z.object({
   location: z.string().max(200).default(''),
 });
 
-contactsRouter.get('/', (req, res) => {
-  const auth = req.auth!;
-  const { page, limit, offset } = parsePagination(req);
+contactsRouter.get('/', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const { page, limit, offset } = parsePagination(req);
 
-  const visible = store.contacts
-    .filter((c) => canAccessRecord(auth, c))
-    .map((c) => ({
-      ...redactContactFields(c, auth.role),
-      affiliations: store.contactCompanies
-        .filter((cc) => cc.contactId === c.id)
-        .map((cc) => {
-          const comp = store.companies.find((co) => co.id === cc.companyId);
-          return {
-            ...cc,
-            companyName: comp?.name ?? 'Unknown',
-          };
-        }),
-    }));
+    if (isPgEnabled()) {
+      const { contacts, affiliations } = await pgRepo.listContacts(auth.organizationId);
+      const visible = contacts
+        .filter((c) => canAccessRecord(auth, c))
+        .map((c) => ({
+          ...redactContactFields(c, auth.role),
+          affiliations: affiliations.filter((cc) => cc.contactId === c.id),
+        }));
+      sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+      return;
+    }
 
-  sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+    const visible = store.contacts
+      .filter((c) => canAccessRecord(auth, c))
+      .map((c) => ({
+        ...redactContactFields(c, auth.role),
+        affiliations: store.contactCompanies
+          .filter((cc) => cc.contactId === c.id)
+          .map((cc) => {
+            const comp = store.companies.find((co) => co.id === cc.companyId);
+            return {
+              ...cc,
+              companyName: comp?.name ?? 'Unknown',
+            };
+          }),
+      }));
+
+    sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+  } catch (err) {
+    next(err);
+  }
 });
 
-contactsRouter.post('/', (req, res, next) => {
+contactsRouter.post('/', async (req, res, next) => {
   try {
     const auth = req.auth!;
     const body = createContactSchema.parse(req.body);
+    const contactInput = {
+      id: crypto.randomUUID(),
+      organizationId: auth.organizationId,
+      ownerId: auth.userId,
+      teamId: auth.teamId,
+      ...body,
+      email: body.email.toLowerCase(),
+    };
+
+    if (isPgEnabled()) {
+      const created = await pgRepo.createContact(contactInput);
+      sendOk(req, res, redactContactFields(created, auth.role), 201);
+      return;
+    }
+
     if (
       store.contacts.some(
         (c) =>
@@ -75,15 +108,7 @@ contactsRouter.post('/', (req, res, next) => {
     ) {
       throw new AppError(409, 'DUPLICATE_CONTACT', 'Contact with this email already exists.');
     }
-    const contact = {
-      id: crypto.randomUUID(),
-      organizationId: auth.organizationId,
-      ownerId: auth.userId,
-      teamId: auth.teamId,
-      ...body,
-      email: body.email.toLowerCase(),
-      createdAt: new Date().toISOString(),
-    };
+    const contact = { ...contactInput, createdAt: new Date().toISOString() };
     store.contacts.unshift(contact);
     sendOk(req, res, redactContactFields(contact, auth.role), 201);
   } catch (err) {
@@ -91,14 +116,36 @@ contactsRouter.post('/', (req, res, next) => {
   }
 });
 
-contactsRouter.post('/:id/companies', (req, res, next) => {
+contactsRouter.post('/:id/companies', async (req, res, next) => {
   try {
     const auth = req.auth!;
+    const body = linkCompanySchema.parse(req.body);
+
+    if (isPgEnabled()) {
+      const contact = await pgRepo.findContactById(req.params.id);
+      if (!contact || !canAccessRecord(auth, contact)) {
+        throw new AppError(404, 'NOT_FOUND', 'Contact not found.');
+      }
+      const company = await pgRepo.findCompanyById(body.companyId);
+      if (!company || company.organizationId !== auth.organizationId) {
+        throw new AppError(404, 'NOT_FOUND', 'Company not found.');
+      }
+      const result = await pgRepo.linkContactCompany({
+        id: crypto.randomUUID(),
+        organizationId: auth.organizationId,
+        contactId: contact.id,
+        companyId: company.id,
+        role: body.role,
+        isPrimary: body.isPrimary,
+      });
+      sendOk(req, res, result.link, result.created ? 201 : 200);
+      return;
+    }
+
     const contact = store.contacts.find((c) => c.id === req.params.id);
     if (!contact || !canAccessRecord(auth, contact)) {
       throw new AppError(404, 'NOT_FOUND', 'Contact not found.');
     }
-    const body = linkCompanySchema.parse(req.body);
     const company = store.companies.find((c) => c.id === body.companyId);
     if (!company || company.organizationId !== auth.organizationId) {
       throw new AppError(404, 'NOT_FOUND', 'Company not found.');
@@ -129,9 +176,22 @@ contactsRouter.post('/:id/companies', (req, res, next) => {
   }
 });
 
-contactsRouter.delete('/:id/companies/:companyId', (req, res, next) => {
+contactsRouter.delete('/:id/companies/:companyId', async (req, res, next) => {
   try {
     const auth = req.auth!;
+    if (isPgEnabled()) {
+      const contact = await pgRepo.findContactById(req.params.id);
+      if (!contact || !canAccessRecord(auth, contact)) {
+        throw new AppError(404, 'NOT_FOUND', 'Contact not found.');
+      }
+      const removed = await pgRepo.unlinkContactCompany(contact.id, req.params.companyId);
+      if (!removed) {
+        throw new AppError(404, 'NOT_FOUND', 'Affiliation not found.');
+      }
+      sendOk(req, res, { unlinked: true });
+      return;
+    }
+
     const contact = store.contacts.find((c) => c.id === req.params.id);
     if (!contact || !canAccessRecord(auth, contact)) {
       throw new AppError(404, 'NOT_FOUND', 'Contact not found.');
@@ -149,25 +209,39 @@ contactsRouter.delete('/:id/companies/:companyId', (req, res, next) => {
   }
 });
 
-companiesRouter.get('/', (req, res) => {
-  const auth = req.auth!;
-  const { page, limit, offset } = parsePagination(req);
-  const visible = store.companies.filter((c) => canAccessRecord(auth, c));
-  sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+companiesRouter.get('/', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const { page, limit, offset } = parsePagination(req);
+    const list = isPgEnabled()
+      ? await pgRepo.listCompanies(auth.organizationId)
+      : store.companies;
+    const visible = list.filter((c) => canAccessRecord(auth, c));
+    sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+  } catch (err) {
+    next(err);
+  }
 });
 
-companiesRouter.post('/', (req, res, next) => {
+companiesRouter.post('/', async (req, res, next) => {
   try {
     const auth = req.auth!;
     const body = createCompanySchema.parse(req.body);
-    const company = {
+    const companyInput = {
       id: crypto.randomUUID(),
       organizationId: auth.organizationId,
       ownerId: auth.userId,
       teamId: auth.teamId,
       ...body,
-      createdAt: new Date().toISOString(),
     };
+
+    if (isPgEnabled()) {
+      const created = await pgRepo.createCompany(companyInput);
+      sendOk(req, res, created, 201);
+      return;
+    }
+
+    const company = { ...companyInput, createdAt: new Date().toISOString() };
     store.companies.unshift(company);
     sendOk(req, res, company, 201);
   } catch (err) {

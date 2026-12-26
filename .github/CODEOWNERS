@@ -1,8 +1,13 @@
 # ClientSphere Code Ownership
-* @clientsphere/platform-maintainers
-/apps/web/ @clientsphere/frontend-team
-/apps/api/ @clientsphere/backend-team
-/apps/intelligence/ @clientsphere/intelligence-team
-/apps/api/src/ai/ @clientsphere/ai-governance
-/docs/prompt-registry.md @clientsphere/ai-governance
-/infra/ @clientsphere/devops-team
+* @clientsphere-maintainers
+
+# Reviewed database migrations & infrastructure
+/infra/migrations/ @clientsphere-maintainers @db-reviewers
+/infra/docker-compose.yml @clientsphere-maintainers
+
+# Versioned AI prompts, tool schemas & evaluation gates
+/docs/prompt-registry.md @clientsphere-maintainers @ai-reviewers
+/docs/mcp-tools.schema.json @clientsphere-maintainers @ai-reviewers
+/evals/ @clientsphere-maintainers @ai-reviewers
+/apps/api/src/ai/ @clientsphere-maintainers @ai-reviewers
+/apps/api/src/agents/ @clientsphere-maintainers @ai-reviewers

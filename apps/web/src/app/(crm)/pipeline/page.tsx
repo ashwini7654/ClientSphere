@@ -1,8 +1,8 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, Clock, Users, X } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { crmApi } from '@/lib/api-client';
 import { INITIAL_OPPORTUNITIES, PIPELINE_STAGES } from '@/lib/fixtures';
 import type { Opportunity, OpportunityStage } from '@/types/crm';
@@ -17,21 +17,57 @@ const STAGE_BADGE: Record<OpportunityStage, string> = {
 };
 
 export default function PipelinePage() {
+  const queryClient = useQueryClient();
   const { data: initialOpps = INITIAL_OPPORTUNITIES } = useQuery({
     queryKey: ['opportunities'],
     queryFn: crmApi.getOpportunities,
+  });
+  const { data: pipelines = [] } = useQuery({
+    queryKey: ['pipelines'],
+    queryFn: crmApi.getPipelines,
   });
 
   const [opportunities, setOpportunities] = useState<Opportunity[]>(initialOpps);
   const [selectedOpp, setSelectedOpp] = useState<Opportunity | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [stageError, setStageError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOpportunities(initialOpps);
+  }, [initialOpps]);
+
+  const stageMutation = useMutation({
+    mutationFn: async (vars: { id: string; stageId: string; expectedVersion?: number }) =>
+      crmApi.transitionOpportunityStage(vars.id, {
+        stageId: vars.stageId,
+        expectedVersion: vars.expectedVersion,
+      }),
+    onSuccess: () => {
+      setStageError(null);
+      void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
+    },
+    onError: (err) => {
+      setStageError(err instanceof Error ? err.message : 'Unable to update pipeline stage.');
+      void queryClient.invalidateQueries({ queryKey: ['opportunities'] });
+    },
+  });
 
   const moveStage = (id: string, nextStage: OpportunityStage) => {
+    const current = opportunities.find((o) => o.id === id);
     setOpportunities((prev) =>
       prev.map((opp) => (opp.id === id ? { ...opp, stage: nextStage, daysInStage: 0 } : opp)),
     );
     if (selectedOpp?.id === id) {
       setSelectedOpp((prev) => (prev ? { ...prev, stage: nextStage, daysInStage: 0 } : null));
+    }
+
+    const matchedStage = pipelines[0]?.stages.find((s) => s.name === nextStage);
+    if (matchedStage) {
+      stageMutation.mutate({
+        id,
+        stageId: matchedStage.id,
+        expectedVersion: (current as (Opportunity & { version?: number }) | undefined)?.version,
+      });
     }
   };
 
@@ -43,6 +79,15 @@ export default function PipelinePage() {
           Drag deals across stages or use stage controls to update your active forecast.
         </p>
       </div>
+
+      {stageError && (
+        <div
+          role="alert"
+          className="rounded-lg bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs text-rose-800"
+        >
+          {stageError}
+        </div>
+      )}
 
       {/* Kanban Board */}
       <div className="flex gap-4 overflow-x-auto pb-4">

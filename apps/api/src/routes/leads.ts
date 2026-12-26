@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { pgRepo } from '../db/pgRepository';
+import { isPgEnabled } from '../db/pool';
 import { store } from '../db/store';
 import { authenticate, canAccessRecord } from '../middleware/auth';
 import { AppError, parsePagination, sendOk, sendPaginated } from '../utils/http';
@@ -27,42 +29,55 @@ const convertLeadSchema = z.object({
   closeDate: z.string().min(4).default('2027-02-15'),
 });
 
-leadsRouter.get('/', (req, res) => {
-  const auth = req.auth!;
-  const { page, limit, offset } = parsePagination(req);
-  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
-  const search = typeof req.query.search === 'string' ? req.query.search.toLowerCase() : undefined;
+leadsRouter.get('/', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const { page, limit, offset } = parsePagination(req);
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search.toLowerCase() : undefined;
 
-  const visible = store.leads.filter((lead) => {
-    if (!canAccessRecord(auth, lead)) return false;
-    if (status && lead.status !== status) return false;
-    if (
-      search &&
-      !lead.name.toLowerCase().includes(search) &&
-      !lead.companyName.toLowerCase().includes(search) &&
-      !lead.email.toLowerCase().includes(search)
-    ) {
-      return false;
-    }
-    return true;
-  });
+    const source = isPgEnabled()
+      ? await pgRepo.listLeads(auth.organizationId, { status, search })
+      : store.leads.filter((lead) => {
+          if (status && lead.status !== status) return false;
+          if (
+            search &&
+            !lead.name.toLowerCase().includes(search) &&
+            !lead.companyName.toLowerCase().includes(search) &&
+            !lead.email.toLowerCase().includes(search)
+          ) {
+            return false;
+          }
+          return true;
+        });
 
-  sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+    const visible = source.filter((lead) => canAccessRecord(auth, lead));
+    sendPaginated(req, res, visible.slice(offset, offset + limit), visible.length, page, limit);
+  } catch (err) {
+    next(err);
+  }
 });
 
-leadsRouter.post('/', (req, res, next) => {
+leadsRouter.post('/', async (req, res, next) => {
   try {
     const auth = req.auth!;
     const body = createLeadSchema.parse(req.body);
-    const lead = {
+    const leadInput = {
       id: crypto.randomUUID(),
       organizationId: auth.organizationId,
       ownerId: auth.userId,
       teamId: auth.teamId,
       ...body,
       convertedOpportunityId: null,
-      createdAt: new Date().toISOString(),
     };
+
+    if (isPgEnabled()) {
+      const lead = await pgRepo.createLead(leadInput, auth.userId, req.correlationId);
+      sendOk(req, res, lead, 201);
+      return;
+    }
+
+    const lead = { ...leadInput, createdAt: new Date().toISOString() };
     store.leads.unshift(lead);
     store.recordAudit({
       organizationId: auth.organizationId,
@@ -79,14 +94,25 @@ leadsRouter.post('/', (req, res, next) => {
   }
 });
 
-leadsRouter.patch('/:id', (req, res, next) => {
+leadsRouter.patch('/:id', async (req, res, next) => {
   try {
     const auth = req.auth!;
+    const body = updateLeadSchema.parse(req.body);
+
+    if (isPgEnabled()) {
+      const existing = await pgRepo.findLeadById(req.params.id);
+      if (!existing || !canAccessRecord(auth, existing)) {
+        throw new AppError(404, 'NOT_FOUND', 'Lead not found.');
+      }
+      const updated = await pgRepo.updateLead(existing.id, body, auth.userId, req.correlationId);
+      sendOk(req, res, updated);
+      return;
+    }
+
     const lead = store.leads.find((l) => l.id === req.params.id);
     if (!lead || !canAccessRecord(auth, lead)) {
       throw new AppError(404, 'NOT_FOUND', 'Lead not found.');
     }
-    const body = updateLeadSchema.parse(req.body);
     Object.assign(lead, body);
     sendOk(req, res, lead);
   } catch (err) {
@@ -94,9 +120,30 @@ leadsRouter.patch('/:id', (req, res, next) => {
   }
 });
 
-leadsRouter.post('/:id/convert', (req, res, next) => {
+leadsRouter.post('/:id/convert', async (req, res, next) => {
   try {
     const auth = req.auth!;
+    const body = convertLeadSchema.parse(req.body);
+
+    if (isPgEnabled()) {
+      const existing = await pgRepo.findLeadById(req.params.id);
+      if (!existing || !canAccessRecord(auth, existing)) {
+        throw new AppError(404, 'NOT_FOUND', 'Lead not found.');
+      }
+      const result = await pgRepo.convertLeadTransactional({
+        leadId: existing.id,
+        organizationId: auth.organizationId,
+        actorId: auth.userId,
+        teamId: auth.teamId,
+        opportunityTitle: body.opportunityTitle,
+        amount: body.amount,
+        closeDate: body.closeDate,
+        correlationId: req.correlationId,
+      });
+      sendOk(req, res, result, 201);
+      return;
+    }
+
     const lead = store.leads.find((l) => l.id === req.params.id);
     if (!lead || !canAccessRecord(auth, lead)) {
       throw new AppError(404, 'NOT_FOUND', 'Lead not found.');
@@ -104,8 +151,6 @@ leadsRouter.post('/:id/convert', (req, res, next) => {
     if (lead.status === 'Converted' || lead.convertedOpportunityId) {
       throw new AppError(409, 'ALREADY_CONVERTED', 'Lead has already been converted.');
     }
-
-    const body = convertLeadSchema.parse(req.body);
     const pipeline = store.pipelines.find((p) => p.organizationId === auth.organizationId);
     if (!pipeline || pipeline.stages.length === 0) {
       throw new AppError(422, 'NO_PIPELINE', 'No active pipeline configured for organization.');

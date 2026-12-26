@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from typing import Optional
 from pydantic import BaseModel, Field
 from app.pipeline.dedup import DuplicateCandidate
 from app.pipeline.scoring import LeadScoreInput, LeadScoreResult, LeadScoringConfig
@@ -16,9 +19,9 @@ class RawLeadRow(BaseModel):
 
 
 class ImportAnalyzeRequest(BaseModel):
-    csv_text: str | None = None
-    rows: list[RawLeadRow] | None = None
-    scoring_config: LeadScoringConfig | None = None
+    csv_text: Optional[str] = None
+    rows: Optional[list[RawLeadRow]] = None
+    scoring_config: Optional[LeadScoringConfig] = None
 
 
 class ValidationIssue(BaseModel):
@@ -50,7 +53,7 @@ class ImportAnalyzeResponse(BaseModel):
 
 class BatchLeadScoreRequest(BaseModel):
     leads: list[LeadScoreInput]
-    config: LeadScoringConfig | None = None
+    config: Optional[LeadScoringConfig] = None
 
 
 class BatchLeadScoreResponse(BaseModel):

@@ -129,6 +129,34 @@ services:
         limits:
           memory: 512M
 
+  worker:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    container_name: clientsphere-worker
+    command: ["node", "apps/api/dist/worker.js"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-clientsphere}:${POSTGRES_PASSWORD:-clientsphere_dev_password}@postgres:5432/${POSTGRES_DB:-clientsphere}
+      REDIS_URL: redis://redis:6379
+    networks:
+      - clientsphere_net
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'worker.js' >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
 networks:
   clientsphere_net:
     driver: bridge

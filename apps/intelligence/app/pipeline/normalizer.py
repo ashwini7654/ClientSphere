@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import re
+from typing import Optional
 
 EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
 LEGAL_SUFFIX_REGEX = re.compile(r"\b(inc|llc|ltd|corp|co|gmbh|plc)\.?$", re.IGNORECASE)

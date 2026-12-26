@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 import hashlib
 import math
 import time
-from typing import Callable
+from typing import Callable, Optional
 from pydantic import BaseModel
 
 
@@ -54,7 +56,7 @@ def deterministic_embedding(text: str, dim: int = 16) -> list[float]:
 
 def process_knowledge_batch(
     docs: list[KnowledgeDocumentInput],
-    seen_keys: set[str] | None = None,
+    seen_keys: Optional[set[str]] = None,
     embed_fn: Callable[[str], list[float]] = deterministic_embedding,
     max_retries: int = 2,
 ) -> KnowledgeBatchReport:

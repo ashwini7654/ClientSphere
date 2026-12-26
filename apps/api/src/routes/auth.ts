@@ -4,6 +4,8 @@ import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { env } from '../config/env';
+import { pgRepo } from '../db/pgRepository';
+import { isPgEnabled } from '../db/pool';
 import { SEED_IDS, store } from '../db/store';
 import type { UserRole } from '../db/types';
 import { authenticate } from '../middleware/auth';
@@ -34,7 +36,7 @@ function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function issueTokens(user: { id: string; organizationId: string; role: UserRole }) {
+async function issueTokens(user: { id: string; organizationId: string; role: UserRole }) {
   const accessToken = jwt.sign(
     { sub: user.id, orgId: user.organizationId, role: user.role },
     env.jwtAccessSecret,
@@ -46,13 +48,19 @@ function issueTokens(user: { id: string; organizationId: string; role: UserRole 
     Date.now() + env.jwtRefreshTtlDays * 24 * 60 * 60 * 1000,
   ).toISOString();
 
-  store.refreshTokens.push({
+  const tokenRecord = {
     id: crypto.randomUUID(),
     userId: user.id,
     tokenHash: hashToken(rawRefresh),
     expiresAt,
     revokedAt: null,
-  });
+  };
+
+  if (isPgEnabled()) {
+    await pgRepo.createRefreshToken(tokenRecord);
+  } else {
+    store.refreshTokens.push(tokenRecord);
+  }
 
   return { accessToken, refreshToken: rawRefresh };
 }
@@ -61,12 +69,15 @@ authRouter.post('/signup', async (req, res, next) => {
   try {
     const body = signupSchema.parse(req.body);
     const emailLower = body.email.toLowerCase();
-    if (store.users.some((u) => u.email.toLowerCase() === emailLower)) {
+    const existing = isPgEnabled()
+      ? await pgRepo.findUserByEmailAny(emailLower)
+      : store.users.find((u) => u.email.toLowerCase() === emailLower);
+    if (existing) {
       throw new AppError(409, 'EMAIL_EXISTS', 'An account with this email already exists.');
     }
 
     const passwordHash = await bcrypt.hash(body.password, 8);
-    const user = {
+    const userInput = {
       id: crypto.randomUUID(),
       organizationId: body.organizationId ?? SEED_IDS.orgPrimary,
       teamId: SEED_IDS.teamEnterprise,
@@ -75,11 +86,17 @@ authRouter.post('/signup', async (req, res, next) => {
       passwordHash,
       role: body.role,
       isActive: true,
-      createdAt: new Date().toISOString(),
     };
 
-    store.users.push(user);
-    const tokens = issueTokens(user);
+    const user = isPgEnabled()
+      ? await pgRepo.createUser(userInput)
+      : (() => {
+          const created = { ...userInput, createdAt: new Date().toISOString() };
+          store.users.push(created);
+          return created;
+        })();
+
+    const tokens = await issueTokens(user);
 
     sendOk(
       req,
@@ -105,9 +122,11 @@ authRouter.post('/signup', async (req, res, next) => {
 authRouter.post('/login', async (req, res, next) => {
   try {
     const body = loginSchema.parse(req.body);
-    const user = store.users.find(
-      (u) => u.email.toLowerCase() === body.email.toLowerCase() && u.isActive,
-    );
+    const user = isPgEnabled()
+      ? await pgRepo.findActiveUserByEmail(body.email)
+      : store.users.find(
+          (u) => u.email.toLowerCase() === body.email.toLowerCase() && u.isActive,
+        );
     if (!user) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
     }
@@ -117,7 +136,7 @@ authRouter.post('/login', async (req, res, next) => {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
     }
 
-    const tokens = issueTokens(user);
+    const tokens = await issueTokens(user);
     sendOk(req, res, {
       user: {
         id: user.id,
@@ -134,36 +153,48 @@ authRouter.post('/login', async (req, res, next) => {
   }
 });
 
-authRouter.post('/refresh', (req, res, next) => {
+authRouter.post('/refresh', async (req, res, next) => {
   try {
     const body = refreshSchema.parse(req.body);
     const tokenHash = hashToken(body.refreshToken);
-    const record = store.refreshTokens.find((t) => t.tokenHash === tokenHash);
+    const record = isPgEnabled()
+      ? await pgRepo.findRefreshTokenByHash(tokenHash)
+      : store.refreshTokens.find((t) => t.tokenHash === tokenHash);
 
     if (!record || record.revokedAt || new Date(record.expiresAt) < new Date()) {
       throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is expired or revoked.');
     }
 
-    const user = store.users.find((u) => u.id === record.userId && u.isActive);
+    const user = isPgEnabled()
+      ? await pgRepo.findActiveUserById(record.userId)
+      : store.users.find((u) => u.id === record.userId && u.isActive);
     if (!user) {
       throw new AppError(401, 'UNAUTHORIZED', 'User not found.');
     }
 
-    record.revokedAt = new Date().toISOString();
-    const tokens = issueTokens(user);
+    if (isPgEnabled()) {
+      await pgRepo.revokeRefreshTokenByHash(tokenHash);
+    } else {
+      record.revokedAt = new Date().toISOString();
+    }
+    const tokens = await issueTokens(user);
     sendOk(req, res, tokens);
   } catch (err) {
     next(err);
   }
 });
 
-authRouter.post('/logout', (req, res, next) => {
+authRouter.post('/logout', async (req, res, next) => {
   try {
     const body = refreshSchema.parse(req.body);
     const tokenHash = hashToken(body.refreshToken);
-    const record = store.refreshTokens.find((t) => t.tokenHash === tokenHash);
-    if (record && !record.revokedAt) {
-      record.revokedAt = new Date().toISOString();
+    if (isPgEnabled()) {
+      await pgRepo.revokeRefreshTokenByHash(tokenHash);
+    } else {
+      const record = store.refreshTokens.find((t) => t.tokenHash === tokenHash);
+      if (record && !record.revokedAt) {
+        record.revokedAt = new Date().toISOString();
+      }
     }
     sendOk(req, res, { loggedOut: true });
   } catch (err) {

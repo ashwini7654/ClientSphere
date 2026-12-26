@@ -1,6 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
+import { pgRepo } from '../db/pgRepository';
+import { isPgEnabled } from '../db/pool';
 import { store } from '../db/store';
 import type { Contact, UserRole } from '../db/types';
 import { AppError } from '../utils/http';
@@ -28,7 +30,7 @@ interface AccessTokenPayload {
   role: UserRole;
 }
 
-export function authenticate(req: Request, _res: Response, next: NextFunction): void {
+export async function authenticate(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const header = req.header('authorization');
   if (!header || !header.startsWith('Bearer ')) {
     next(new AppError(401, 'UNAUTHORIZED', 'Authentication token is required.'));
@@ -38,7 +40,9 @@ export function authenticate(req: Request, _res: Response, next: NextFunction): 
   const token = header.slice('Bearer '.length).trim();
   try {
     const decoded = jwt.verify(token, env.jwtAccessSecret) as AccessTokenPayload;
-    const user = store.users.find((u) => u.id === decoded.sub && u.isActive);
+    const user = isPgEnabled()
+      ? await pgRepo.findActiveUserById(decoded.sub)
+      : store.users.find((u) => u.id === decoded.sub && u.isActive);
     if (!user) {
       next(new AppError(401, 'UNAUTHORIZED', 'User session is no longer active.'));
       return;
