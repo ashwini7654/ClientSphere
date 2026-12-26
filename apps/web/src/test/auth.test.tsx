@@ -82,6 +82,8 @@ describe('Authentication & Onboarding Pages', () => {
       </AuthProvider>,
     );
 
+    const emailInput = screen.getByLabelText(/work email/i);
+    await user.type(emailInput, 'jordan.blake@clientsphere.io');
     const passwordInput = screen.getByLabelText(/^password$/i);
     await user.type(passwordInput, 'ValidPass123!');
 

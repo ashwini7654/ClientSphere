@@ -38,7 +38,7 @@ export default function LoginPage() {
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      email: 'jordan.blake@clientsphere.io',
+      email: '',
       password: '',
     },
   });
